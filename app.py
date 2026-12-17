@@ -23,6 +23,8 @@ from crewai_tools import SerperDevTool
 
 # Pick up a local .env next to this file if present; real environment variables still win.
 load_dotenv(Path(__file__).parent / ".env")
+# No CrewAI cloud-trace prompt: it blocks each run waiting for console input.
+os.environ.setdefault("CREWAI_TRACING_ENABLED", "false")
 
 ANSWERS_FILE = Path(__file__).parent / "answers.txt"
 MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
@@ -37,6 +39,12 @@ def save_support_entry(query: str, assistant_answer: str, web_search_answer: str
     """Append the user's query, the Assistant answer and the Web Search answer
     to the answers.txt log file. Pass each value as the full, unmodified text."""
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    def clean(text: str) -> str:
+        # LLMs often pass newlines as literal "\n" in tool arguments.
+        return text.replace("\\r\\n", "\n").replace("\\n", "\n").replace('\\"', '"').strip()
+
+    query, assistant_answer, web_search_answer = map(clean, (query, assistant_answer, web_search_answer))
     entry = (
         f"{'=' * 70}\n"
         f"Timestamp: {timestamp}\n"
@@ -119,6 +127,7 @@ def build_crew(task_callback=None) -> Crew:
         ),
         expected_output="An answer grounded in web search results, followed by a 'Sources:' list of URLs.",
         agent=web_search_assistant,
+        context=[],  # independent second opinion: don't see (and copy) the Assistant's answer
     )
 
     entry_task = Task(
@@ -141,6 +150,7 @@ def build_crew(task_callback=None) -> Crew:
         tasks=[assistant_task, web_search_task, entry_task],
         process=Process.sequential,
         task_callback=task_callback,
+        tracing=False,
         verbose=False,
     )
 
